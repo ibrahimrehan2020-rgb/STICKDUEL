@@ -1,0 +1,839 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Stick Duel</title>
+<style>
+:root{--bg:#12141c;--card:#1d212e;--line:#343b52;--text:#eef0f7;--dim:#97a0b8;--accent:#ff6b4a;color-scheme:dark}
+*{box-sizing:border-box}
+html{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+[hidden]{display:none!important}
+#menu{max-width:30rem;margin:0 auto;padding:16px;min-height:100%}
+h1{font-size:2.6rem;text-align:center;margin:8px 0;font-style:italic;letter-spacing:1px;color:var(--accent)}
+h2{font-size:1.05rem;margin:14px 0 6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.dim{color:var(--dim);font-size:.9rem}.err{color:#ff8a8a;font-weight:600;text-align:center}
+select{width:100%;padding:10px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;font:inherit}
+input{width:100%;padding:12px;margin:4px 0;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;font:inherit}
+button{width:100%;padding:11px;margin:4px 0;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:600 1rem system-ui,sans-serif;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#220a04}
+button.sel{border-color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}.grid button{margin:0;text-align:left}
+.grid small{display:block;font-weight:400;color:var(--dim)}
+#game{position:fixed;inset:0;background:#000;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block;width:100%;height:100%}
+#bar{position:fixed;top:calc(6px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px));display:flex;gap:6px;z-index:3}
+#bar button{width:auto;margin:0;padding:6px 10px;font-size:.85rem;background:#000a}
+#bar button.primary{background:var(--accent)}
+#base{position:fixed;width:140px;height:140px;margin:-70px 0 0 -70px;border-radius:50%;border:3px solid #fff6;background:#fff1;pointer-events:none;z-index:2}
+#knob{position:absolute;left:40px;top:40px;width:54px;height:54px;border-radius:50%;background:#fffa}
+#need{position:fixed;inset:0;z-index:10;background:#12141cf5;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+#rotate{position:fixed;left:0;right:0;top:25%;text-align:center;z-index:1;pointer-events:none;color:#fff;text-shadow:0 1px 4px #000}
+@media (orientation:landscape){#rotate{display:none}}
+@media (hover:hover) and (pointer:fine){#rotate{display:none}}
+</style>
+</head>
+<body>
+<div id="menu"></div>
+<div id="game" hidden>
+  <canvas id="cv"></canvas>
+  <div id="rotate">Turn your phone sideways for a bigger view</div>
+  <div id="base" hidden><div id="knob"></div></div>
+</div>
+<div id="bar" hidden></div>
+<div id="need" hidden><h2>Controller needed</h2><p>Connect your Nintendo Switch Pro Controller by USB or Bluetooth,<br>then press any button on it.</p></div>
+<div id="audios"></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script>
+/* ---------- abilities, weapons, maps ---------- */
+const ABILITIES = {
+  dash:    { name: 'Dash',        color: '#4ade80', cool: 2.5 },
+  blink:   { name: 'Teleport',    color: '#4ade80', cool: 3 },
+  boost:   { name: 'Rocket boost',color: '#4ade80', cool: 3 },
+  grapple: { name: 'Grapple',     color: '#4ade80', cool: 2.5 },
+  shot:    { name: 'Straight shot', color: '#f87171', cool: 1.4 },
+  spread:  { name: 'Spread shot', color: '#facc15', cool: 3 },
+  homing:  { name: 'Homing shot', color: '#f472b6', cool: 3.5 },
+  bomb:    { name: 'Bomb',        color: '#f87171', cool: 4 },
+  shock:   { name: 'Shockwave',   color: '#60a5fa', cool: 3 },
+  parry:   { name: 'Parry',       color: '#60a5fa', cool: 3 },
+  barrier: { name: 'Barrier',     color: '#60a5fa', cool: 6 },
+  turret:  { name: 'Turret',      color: '#c084fc', cool: 9 },
+  spring:  { name: 'Spring',      color: '#c084fc', cool: 5 },
+  block:   { name: 'Stone block', color: '#c084fc', cool: 6 },
+};
+// len = blade length, turn = how fast the arm can rotate. side/up/down = ability for that aim.
+const WEAPONS = {
+  katana:  { name: 'Katana',     len: 78,  turn: 16, dmg: 16, kb: 420, side: 'dash',  up: 'boost',   down: 'parry' },
+  great:   { name: 'Greatsword', len: 100, turn: 10, dmg: 26, kb: 620, side: 'shot',  up: 'boost',   down: 'shock' },
+  daggers: { name: 'Daggers',    len: 44,  turn: 24, dmg: 10, kb: 240, side: 'blink', up: 'grapple', down: 'spread' },
+  spear:   { name: 'Spear',      len: 130, turn: 12, dmg: 14, kb: 380, side: 'dash',  up: 'grapple', down: 'spring' },
+  axe:     { name: 'Battle axe', len: 72,  turn: 10, dmg: 28, kb: 560, side: 'bomb',  up: 'boost',   down: 'block' },
+  hammer:  { name: 'War hammer', len: 74,  turn: 9,  dmg: 22, kb: 900, side: 'shock', up: 'spring',  down: 'barrier' },
+  bow:     { name: 'Bow',        len: 34,  turn: 14, dmg: 7,  kb: 200, side: 'shot',  up: 'homing',  down: 'spread' },
+  blaster: { name: 'Blaster',    len: 40,  turn: 14, dmg: 7,  kb: 200, side: 'shot',  up: 'turret',  down: 'bomb' },
+};
+const THEMES = {
+  dojo:  { name: 'Sunset',    sky: ['#3b1f2b', '#c4694a'], ground: '#5a3a26' },
+  roofs: { name: 'Night city',sky: ['#070b1f', '#38406b'], ground: '#252a40' },
+  lava:  { name: 'Cave',      sky: ['#1a0c0c', '#4a1c14'], ground: '#3b302e' },
+  sky:   { name: 'Daytime',   sky: ['#4a86c8', '#cfe8ff'], ground: '#4f7d4a' },
+};
+const HAZARDS = { none: null, water: '#2f8fe0', lava: '#ff6a1f', acid: '#8be03a' };
+// Platforms are [x, y, width, height] in a 1600x900 world. Height 60 or more makes a solid wall.
+const MAPS = {
+  dojo:  { name: 'Dojo', theme: 'dojo', hazard: 'none', plats: [[0,780,1600,120],[0,480,40,300],[1560,480,40,300],[250,560,300,22],[1050,560,300,22],[650,380,300,22]] },
+  roofs: { name: 'Rooftops', theme: 'roofs', hazard: 'none', plats: [[60,700,380,200],[610,620,380,280],[1160,700,380,200],[380,440,230,22],[990,440,230,22]] },
+  lava:  { name: 'Lava cave', theme: 'lava', hazard: 'lava', plats: [[0,740,520,160],[1080,740,520,160],[660,650,280,24],[250,500,260,22],[1090,500,260,22],[660,360,280,22]] },
+  sky:   { name: 'Sky islands', theme: 'sky', hazard: 'water', plats: [[140,720,360,40],[620,790,360,40],[1100,720,360,40],[370,520,260,30],[970,520,260,30],[670,320,260,30]] },
+};
+const COLORS = ['#ff5a4e', '#4aa8ff', '#5fd36b', '#ffc93d'];
+
+// Anything received or loaded is rebuilt field by field, so a bad map cannot break the game.
+function cleanMap(m) {
+  if (!m || !Array.isArray(m.plats)) return null;
+  const n = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(+v) || 0));
+  const plats = m.plats.slice(0, 40).filter(Array.isArray).map(([x, y, w, h]) => [n(x, 0, 1580), n(y, 100, 880), n(w, 20, 1600), n(h, 20, 800)]);
+  const map = { name: String(m.name || 'My map').slice(0, 20), theme: Object.hasOwn(THEMES, m.theme) ? m.theme : 'dojo', hazard: Object.hasOwn(HAZARDS, m.hazard) ? m.hazard : 'none', plats };
+  return spawnsFor(map).length ? map : null;
+}
+// Four starting spots on top of platforms, spread from left to right.
+function spawnsFor(map) {
+  const spots = [];
+  for (let x = 40; x <= 1560; x += 40) {
+    const tops = map.plats.filter(([px, py, pw]) => x > px + 10 && x < px + pw - 10 && py >= 120 && py <= 840)
+      .filter(([, py]) => !map.plats.some(([qx, qy, qw, qh]) => x > qx && x < qx + qw && qy < py && qy + qh > py - 100));
+    if (tops.length) spots.push([x, Math.max(...tops.map(p => p[1]))]);
+  }
+  if (!spots.length) return [];
+  const at = f => spots[Math.round(f * (spots.length - 1))];
+  return [at(.08), at(.92), at(.36), at(.64)];
+}
+
+/* ---------- simulation (runs on the room creator's device) ---------- */
+const DT = 1 / 60;
+const TEAMS = [{ name: 'Red', colors: ['#ff4438', '#ff9d8f'] }, { name: 'Blue', colors: ['#3b97ff', '#a5d4ff'] }];
+const MIN_TARGET = 5;
+function newMatch(members, map, mode, target) {
+  const count = [0, 0];
+  const g = { M: map, mode, target, round: 0, over: false, p: members.map((m, i) => {
+    const teams = mode === 'teams', nth = teams ? count[m.team]++ : 0;
+    return { id: m.id, name: m.name, weapon: m.weapon, score: 0, side: teams ? m.team : m.id,
+      color: teams ? TEAMS[m.team].colors[nth % 2] : m.color, seat: teams ? (m.team + nth * 2) % 4 : i };
+  }) };
+  newRound(g); return g;
+}
+function newRound(g) {
+  g.round++; g.wait = 1.5; g.end = 0; g.msg = 'Round ' + g.round; g.shots = []; g.things = []; g.fx = [];
+  const spawns = spawnsFor(g.M);
+  g.p.forEach(p => { const [x, y] = spawns[p.seat], face = x > 800 ? -1 : 1;
+    Object.assign(p, { x, y: y - 2, vx: 0, vy: 0, hp: 100, face, a: face > 0 ? -.4 : Math.PI + .4, spin: 0, swing: false, block: false, energy: 1,
+      ground: false, wall: 0, ready: false, up: 0, down: 0, kick: 0, stun: 0, held: null, holdT: 0, cd: { side: 0, up: 0, down: 0 }, dash: 0, parry: 0, clash: 0, hitAt: {} }); });
+}
+const zoneOf = (x, y) => y > .7 ? 'up' : y < -.7 ? 'down' : 'side';
+const foes = (g, side) => g.p.filter(t => t.side !== side && t.hp > 0);
+const tip = (p, f) => { const d = 24 + WEAPONS[p.weapon].len * f; return [p.x + Math.cos(p.a) * d, p.y - 76 - Math.sin(p.a) * d]; };
+function crosses(a, b, c, d) {
+  const side = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  return side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b);
+}
+function step(g, inputs) {
+  if (g.wait > 0) { g.wait -= DT; if (g.wait <= 0) g.msg = ''; }
+  const live = g.wait <= 0 && !g.end, fighters = g.p.filter(p => p.hp > 0);
+  for (const p of fighters) {
+    const k = live ? inputs[p.id] || {} : {}, x = k.x || 0, y = k.y || 0, mag = Math.hypot(x, y), w = WEAPONS[p.weapon];
+    for (const key of ['stun', 'dash', 'kick', 'parry', 'clash']) p[key] = Math.max(0, p[key] - DT);
+    for (const z in p.cd) p.cd[z] = Math.max(0, p.cd[z] - DT);
+    for (const id in p.hitAt) p.hitAt[id] -= DT;
+    // Release: letting go fires the ability for where you were aiming.
+    if (mag > .6) {
+      p.holdT += DT; p.held = { zone: zoneOf(x, y), a: Math.atan2(y, x) };
+    } else if (mag < .25) {
+      if (p.held && p.holdT >= .2 && !p.stun && !p.cd[p.held.zone]) useAbility(g, p, p.held);
+      p.held = null; p.holdT = 0;
+    }
+    p.down = y < -.7 ? p.down + DT : 0;
+    p.block = !p.stun && p.down > .15 && p.energy > 0;
+    p.energy = p.block ? Math.max(0, p.energy - DT * .4) : Math.min(1, p.energy + DT * .25);
+    if (p.dash) p.face = p.vx < 0 ? -1 : 1;
+    else if (p.stun || p.kick) p.vx *= .97;
+    else { p.vx = p.block || Math.abs(x) < .2 ? 0 : x * 400; if (Math.abs(x) > .2) p.face = Math.sign(x); }
+    // Jump: hold up. Touching ground or a wall gives the jump back.
+    p.up = y > .7 && p.ready ? p.up + DT : 0;
+    if (p.up > .14 && !p.stun) {
+      if (p.wall && !p.ground) { p.vx = -p.wall * 480; p.kick = .2; }
+      p.vy = -1100; p.ready = p.ground = false; p.wall = 0; p.up = 0;
+    }
+    // The weapon arm turns toward the stick.
+    p.spin = 0;
+    if (mag > .35 && !p.block && !p.stun && !p.clash) {
+      const goal = Math.atan2(y, x), diff = Math.atan2(Math.sin(goal - p.a), Math.cos(goal - p.a));
+      const turn = Math.max(-w.turn * DT, Math.min(w.turn * DT, diff));
+      p.a += turn; p.spin = turn / DT;
+    }
+    p.swing = Math.abs(p.spin) > 4;
+    move(g, p);
+    if (p.dash) for (const t of foes(g, p.side)) if (Math.abs(t.x - p.x) < 50 && Math.abs(t.y - p.y) < 80) damage(g, p, t, w.dmg, w.kb, p.face);
+    if (p.y > (g.M.hazard === 'none' ? 960 : 860)) { p.hp = 0; g.fx.push({ type: 'text', x: p.x, y: 800, t: 0, text: 'RING OUT', color: p.color }); }
+  }
+  if (live) {
+    // Weapons that meet bounce off each other.
+    for (let i = 0; i < fighters.length; i++) for (let j = i + 1; j < fighters.length; j++) {
+      const p = fighters[i], q = fighters[j];
+      if (p.side === q.side || p.clash || q.clash || !(p.swing || q.swing) || !crosses(tip(p, 0), tip(p, 1), tip(q, 0), tip(q, 1))) continue;
+      for (const [me, other] of [[p, q], [q, p]]) { me.a -= Math.sign(me.spin) * .5; me.clash = .2; me.hitAt[other.id] = .3; }
+      const [x, y] = tip(p, .7); g.fx.push({ type: 'spark', x, y, t: 0, color: '#fff' });
+    }
+    fighters.forEach(p => strike(g, p));
+  }
+  updateShots(g); updateThings(g);
+  g.fx = g.fx.filter(f => (f.t += DT) < .6);
+  const alive = g.p.filter(p => p.hp > 0);
+  if (!g.end && new Set(alive.map(p => p.side)).size <= 1) {
+    const win = alive[0];
+    g.end = 3;
+    if (!win) g.msg = 'Draw!';
+    else {
+      g.p.filter(p => p.side === win.side).forEach(p => p.score++);
+      const who = g.mode === 'teams' ? `${TEAMS[win.side].name} team` : win.name;
+      g.over = win.score >= g.target;
+      g.msg = `${who} wins the ${g.over ? 'match' : 'round'}!`;
+    }
+  }
+  if (g.end && !g.over) { g.end -= DT; if (g.end <= 0) newRound(g); }
+}
+function solids(g) {
+  return g.M.plats.concat(g.things.filter(o => o.type === 'block').map(o => [o.x - 60, o.y, 120, 60]),
+    g.things.filter(o => o.type === 'barrier').map(o => [o.x - 10, o.y - 150, 20, 150]));
+}
+function move(g, p) {
+  p.vy = Math.min(p.vy + 2300 * DT, p.wall && p.vy > 0 ? 260 : 1400); // slide slowly down walls
+  let x = p.x + p.vx * DT, y = p.y + p.vy * DT;
+  p.ground = false; p.wall = 0;
+  for (const [px, py, pw, ph] of solids(g)) {
+    if (x + 16 <= px || x - 16 >= px + pw) continue;
+    if (p.vy >= 0 && p.y <= py + 1 && y >= py) { y = py; p.vy = 0; p.ground = true; }
+    else if (ph >= 60) {
+      if (p.vy < 0 && p.y - 100 >= py + ph - 1 && y - 100 < py + ph) { y = py + ph + 100; p.vy = 0; } // bumped head
+      else if (y > py + 4 && y - 90 < py + ph) { const left = p.x < px + pw / 2; x = left ? px - 16 : px + pw + 16; p.wall = left ? 1 : -1; }
+    }
+  }
+  p.x = Math.max(16, Math.min(1584, x)); p.y = y;
+  if (p.ground || p.wall) p.ready = true;
+}
+// Damage grows with how fast the blade is moving when it connects.
+function strike(g, p) {
+  const w = WEAPONS[p.weapon], reach = 24 + w.len;
+  for (const t of foes(g, p.side)) {
+    let part = null;
+    for (let i = 0; i <= 10 && part !== 'head'; i++) {
+      const [x, y] = tip(p, i / 10);
+      if (Math.hypot(x - t.x, y - (t.y - 98)) < 19) part = 'head';
+      else if (Math.abs(x - t.x) < 18 && y > t.y - 82 && y < t.y) part = 'body';
+    }
+    if (!part) continue;
+    const dir = Math.sign(t.x - p.x) || p.face, speed = Math.abs(p.spin) * reach + Math.max(0, (p.vx - t.vx) * dir);
+    const head = part === 'head' ? 1.6 : 1;
+    if (speed > 350) {
+      const power = Math.max(.35, Math.min(1.3, speed / (w.turn * reach)));
+      if (damage(g, p, t, w.dmg * power * head, w.kb * power, dir) && head > 1) g.fx.push({ type: 'text', x: t.x, y: t.y - 160, t: 0, text: 'HEADSHOT', color: '#facc15' });
+    } else if (t.wall) damage(g, p, t, w.dmg * .2 * head, 20, dir, .15); // pinned against a wall
+  }
+}
+function damage(g, src, t, amount, kb, dir, again = .45) {
+  if (t.side === src.side || t.hp <= 0 || src.hitAt[t.id] > 0) return false;
+  src.hitAt[t.id] = again;
+  if (t.parry) { t.parry = 0; src.stun = .5; src.vx = -dir * 500; src.vy = -250; ring(g, t); return false; }
+  if (t.block) {
+    t.energy = Math.max(0, t.energy - .2);
+    if (src.weapon !== 'hammer') { src.stun = .2; src.vx = -dir * 260; src.dash = 0; return false; }
+    amount *= .5;
+  }
+  t.hp = Math.max(0, t.hp - amount);
+  t.vx = dir * kb; t.vy = -kb * .6; t.stun = Math.min(.25, kb / 1500); t.dash = 0;
+  return true;
+}
+const ring = (g, p) => g.fx.push({ type: 'ring', x: p.x, y: p.y, t: 0, color: p.color });
+function fire(g, p, a, type, more = {}) {
+  const speed = type === 'bomb' ? 750 : type === 'homing' ? 520 : 1000, dx = Math.cos(a), dy = -Math.sin(a);
+  g.shots.push({ x: p.x + dx * 45, y: p.y - 76 + dy * 45, vx: dx * speed, vy: dy * speed, life: type === 'homing' ? 2.5 : 1.2, by: p.id, side: p.side, color: p.color, type, dmg: 16, ...more });
+}
+function summon(g, p, type, x, y, life) {
+  g.things = g.things.filter(o => !(o.by === p.id && o.type === type));
+  g.things.push({ type, x, y, t: life, by: p.id, side: p.side, color: p.color, wait: .5 });
+}
+function useAbility(g, p, h) {
+  const w = WEAPONS[p.weapon], kind = w[h.zone], dx = Math.cos(h.a), dy = -Math.sin(h.a), ahead = dx < 0 ? -1 : 1;
+  p.cd[h.zone] = ABILITIES[kind].cool;
+  if (kind === 'dash') { p.dash = .2; p.vx = dx * 1100; p.vy = dy * 700; p.hitAt = {}; }
+  else if (kind === 'blink') { ring(g, p); p.x = Math.max(16, Math.min(1584, p.x + dx * 260)); p.y = Math.max(100, p.y + dy * 260); p.vy = 0; }
+  else if (kind === 'boost') { p.vx = dx * 700; p.vy = dy * 1150; p.kick = .25; ring(g, p); }
+  else if (kind === 'grapple') {
+    for (let d = 40; d <= 600; d += 15) {
+      const x = p.x + dx * d, y = p.y - 76 + dy * d;
+      if (solids(g).some(([px, py, pw, ph]) => x >= px && x <= px + pw && y >= py && y <= py + ph)) {
+        p.vx = dx * 900; p.vy = dy * 1300 - 200; p.kick = .35; p.ready = true;
+        g.fx.push({ type: 'rope', x: p.x, y: p.y - 76, x2: x, y2: y, t: .35, color: p.color }); return;
+      }
+    }
+    p.cd[h.zone] = .4; // nothing to hook on to
+  }
+  else if (kind === 'shot') fire(g, p, h.a, 'shot');
+  else if (kind === 'spread') [-.25, 0, .25].forEach(o => fire(g, p, h.a + o, 'shot', { dmg: 10 }));
+  else if (kind === 'homing') fire(g, p, h.a, 'homing', { dmg: 14 });
+  else if (kind === 'bomb') fire(g, p, h.a, 'bomb', { dmg: 30 });
+  else if (kind === 'shock') { ring(g, p); for (const t of foes(g, p.side)) if (Math.abs(t.x - p.x) < 170 && Math.abs(t.y - p.y) < 100) damage(g, p, t, 18, 650, Math.sign(t.x - p.x) || 1); }
+  else if (kind === 'parry') p.parry = .5;
+  else if (kind === 'barrier') summon(g, p, 'barrier', p.x + ahead * 70, p.y, 3);
+  else if (kind === 'turret') summon(g, p, 'turret', p.x, p.y, 6);
+  else if (kind === 'spring') summon(g, p, 'spring', p.x + ahead * 60, p.y, 8);
+  else if (kind === 'block') summon(g, p, 'block', Math.max(60, Math.min(1540, p.x + dx * 130)), p.y - 76 + dy * 130, 5);
+}
+function updateShots(g) {
+  const walls = solids(g);
+  for (const s of g.shots) {
+    s.life -= DT;
+    if (s.type === 'bomb') s.vy += 1600 * DT;
+    if (s.type === 'homing') {
+      const t = foes(g, s.side).sort((a, b) => Math.hypot(a.x - s.x, a.y - s.y) - Math.hypot(b.x - s.x, b.y - s.y))[0];
+      if (t) { const d = Math.hypot(t.x - s.x, t.y - 60 - s.y) || 1; s.vx += ((t.x - s.x) / d * 520 - s.vx) * .08; s.vy += ((t.y - 60 - s.y) / d * 520 - s.vy) * .08; }
+    }
+    s.x += s.vx * DT; s.y += s.vy * DT;
+    // A swinging weapon knocks shots back and destroys bombs.
+    const blade = g.p.find(p => p.hp > 0 && p.side !== s.side && p.swing && [0, .25, .5, .75, 1].some(f => { const [x, y] = tip(p, f); return Math.hypot(x - s.x, y - s.y) < 26; }));
+    if (blade) {
+      g.fx.push({ type: 'spark', x: s.x, y: s.y, t: 0, color: '#fff' });
+      if (s.type === 'bomb') s.life = -1;
+      else Object.assign(s, { vx: -s.vx, vy: -s.vy, side: blade.side, by: blade.id, color: blade.color, type: 'shot', life: 1.2 });
+      continue;
+    }
+    const owner = g.p.find(p => p.id === s.by);
+    const hit = foes(g, s.side).find(t => Math.abs(t.x - s.x) < 26 && s.y > t.y - 118 && s.y < t.y + 4);
+    const wall = walls.some(([x, y, w, h]) => s.x > x && s.x < x + w && s.y > y && s.y < y + h);
+    if (s.type === 'bomb' && (hit || wall || s.life <= 0)) {
+      g.fx.push({ type: 'boom', x: s.x, y: s.y, t: 0, color: s.color });
+      if (owner) for (const t of foes(g, s.side)) if (Math.hypot(t.x - s.x, t.y - 60 - s.y) < 140) damage(g, owner, t, s.dmg, 700, Math.sign(t.x - s.x) || 1);
+      s.life = -1;
+    } else if (hit && owner) {
+      if (hit.parry) Object.assign(s, { vx: -s.vx, vy: -s.vy, side: hit.side, by: hit.id, color: hit.color });
+      else { const head = s.y < hit.y - 82 ? 1.6 : 1; if (hit.block) hit.energy = Math.max(0, hit.energy - .2); else { delete owner.hitAt[hit.id]; damage(g, owner, hit, s.dmg * head, 320, Math.sign(s.vx) || 1, .05); } s.life = -1; }
+    } else if (wall) s.life = -1;
+  }
+  g.shots = g.shots.filter(s => s.life > 0).slice(-40);
+}
+function updateThings(g) {
+  for (const o of g.things) {
+    o.t -= DT;
+    if (o.type === 'turret') {
+      const t = foes(g, o.side).find(t => Math.hypot(t.x - o.x, t.y - o.y) < 700), owner = g.p.find(p => p.id === o.by);
+      if (t && owner && (o.wait -= DT) <= 0) { o.wait = 1; const a = Math.atan2(o.y - 40 - (t.y - 60), t.x - o.x); fire(g, { ...owner, x: o.x, y: o.y + 36 }, a, 'shot', { dmg: 7 }); }
+    }
+    if (o.type === 'spring') for (const p of g.p) if (p.hp > 0 && p.vy >= 0 && Math.abs(p.x - o.x) < 40 && p.y > o.y - 24 && p.y < o.y + 10) { p.vy = -1400; p.ready = true; o.squash = .2; }
+  }
+  g.things = g.things.filter(o => o.t > 0);
+}
+
+/* ---------- networking ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fresh = () => ({ form: { name: '', room: '', pass: '' }, lobby: null, game: null, calls: {}, voice: null, muted: false, inputs: {}, busy: false, map: 'b:dojo', mode: 'ffa', target: MIN_TARGET, weapon: 'katana' });
+let net = fresh(), error = '';
+const stick = { x: 0, y: 0 };
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+
+async function roomId(name) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(name.trim().toLowerCase()));
+  return 'stickduel-v1-' + [...new Uint8Array(h)].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function leave(message = '') {
+  const n = net; leaveVoice(true);
+  if (n.host) n.members.forEach(m => m.conn?.open && m.conn.send({ t: 'closed' }));
+  clearInterval(n.loop); clearInterval(n.beat);
+  if (n.peer) setTimeout(() => n.peer.destroy(), 200);
+  net = fresh(); net.form = n.form; error = message; render();
+}
+async function connect(create) {
+  const { name, room, pass } = net.form;
+  if (!name.trim() || !room.trim() || !pass) { error = 'Fill in your name, the room name and the password.'; return render(); }
+  if (typeof Peer === 'undefined') { error = 'The connection library did not load. Check your internet and reload.'; return render(); }
+  error = ''; net.busy = true; render();
+  const id = await roomId(room), n = net;
+  const fail = m => { if (net === n) leave(m); };
+  const timeout = setTimeout(() => fail('Could not connect. Try again, or try another network.'), 15000);
+  const peer = n.peer = new Peer(create ? id : undefined, window.PEER_OPTIONS || {});
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id') fail('That room name is already in use.');
+    else if (e.type === 'peer-unavailable' && !n.lobby) fail('No room with that name.');
+    else if (!n.lobby) fail('Connection error: ' + e.type);
+  });
+  peer.on('disconnected', () => setTimeout(() => net === n && !peer.destroyed && peer.reconnect(), 2000));
+  peer.on('call', call => {
+    if (!net.voice || !net.lobby?.members.some(m => m.voice === call.peer)) return call.close();
+    call.answer(net.voice); wire(call);
+  });
+  peer.on('open', () => {
+    if (net !== n) return;
+    if (create) {
+      if (n.host) return;
+      clearTimeout(timeout);
+      Object.assign(n, { host: true, busy: false, room: room.trim(), pass, nextId: 1, myId: 'p0', members: [{ id: 'p0', name: name.trim().slice(0, 12), weapon: n.weapon, color: COLORS[0], team: 0, voice: null, maps: myMaps }] });
+      peer.on('connection', accept);
+      n.beat = setInterval(() => { n.members.slice(1).forEach(m => Date.now() - m.last > 20000 && drop(m)); sendLobby(); }, 4000);
+      sendLobby();
+    } else {
+      const conn = n.conn = peer.connect(id, { reliable: true });
+      conn.on('open', () => conn.send({ t: 'join', name, pass, weapon: n.weapon, maps: myMaps }));
+      conn.on('data', msg => {
+        if (net !== n) return;
+        n.last = Date.now();
+        if (msg.t === 'denied') fail(msg.reason);
+        else if (msg.t === 'closed') leave('The host closed the room.');
+        else if (msg.t === 'lobby') { clearTimeout(timeout); n.busy = false; n.myId = msg.you; setLobby(msg.lobby); }
+        else if (msg.t === 'game') setGame(msg.game);
+      });
+      conn.on('close', () => fail('Lost the connection to the room.'));
+      n.beat = setInterval(() => {
+        conn.open && conn.send({ t: 'ping' });
+        if (n.lobby && Date.now() - n.last > 20000) fail('Lost the connection to the room.');
+      }, 4000);
+    }
+  });
+}
+function accept(conn) {
+  let me = null;
+  conn.on('data', msg => {
+    if (!net.host || !msg) return;
+    if (msg.t === 'join') {
+      const deny = reason => { conn.send({ t: 'denied', reason }); setTimeout(() => conn.close(), 500); };
+      const name = String(msg.name || '').trim().slice(0, 12);
+      if (me) return;
+      if (msg.pass !== net.pass) return deny('Wrong password.');
+      if (net.game) return deny('A match is running. Try again when it ends.');
+      if (net.members.length >= 4) return deny('The room is full (4 players).');
+      if (!name || net.members.some(m => m.name.toLowerCase() === name.toLowerCase())) return deny('Choose a different name.');
+      me = { id: 'p' + net.nextId++, name, weapon: Object.hasOwn(WEAPONS, msg.weapon) ? msg.weapon : 'katana', color: COLORS.find(c => !net.members.some(m => m.color === c)), team: net.members.filter(m => m.team === 0).length > net.members.filter(m => m.team === 1).length ? 1 : 0, voice: null, conn, last: Date.now(), maps: cleanMaps(msg.maps) };
+      net.members.push(me);
+      return sendLobby();
+    }
+    if (!me || !net.members.includes(me)) return;
+    me.last = Date.now();
+    hostMessage(me, msg);
+  });
+  conn.on('close', () => me && drop(me));
+}
+function hostMessage(m, msg) {
+  if (msg.t === 'in') net.inputs[m.id] = msg.k;
+  else if (msg.t === 'weapon' && !net.game && Object.hasOwn(WEAPONS, msg.weapon)) { m.weapon = msg.weapon; sendLobby(); }
+  else if (msg.t === 'team' && !net.game && (msg.team === 0 || msg.team === 1)) { m.team = msg.team; sendLobby(); }
+  else if (msg.t === 'maps') { m.maps = cleanMaps(msg.maps); if (net.game && net.map.startsWith(`u:${m.id}:`)) return; sendLobby(); }
+  else if (msg.t === 'voice') { m.voice = msg.peer; m.muted = msg.muted; sendLobby(); }
+}
+function drop(m) {
+  if (!net.members.includes(m)) return;
+  net.members = net.members.filter(x => x !== m); delete net.inputs[m.id];
+  // A custom map is only playable while its creator is here.
+  if (net.map.startsWith(`u:${m.id}:`)) { net.map = 'b:dojo'; if (net.game) return endMatch(); }
+  if (net.game) {
+    net.game.p = net.game.p.filter(p => p.id !== m.id);
+    if (new Set(net.game.p.map(p => p.side)).size < 2) endMatch(); else broadcastGame();
+  }
+  sendLobby();
+}
+const toAll = msg => net.members.forEach(m => m.conn?.open && m.conn.send(msg));
+const cleanMaps = list => Array.isArray(list) ? list.slice(0, 5).map(cleanMap).filter(Boolean) : [];
+function mapFor(key) {
+  const [kind, a, b] = key.split(':');
+  return kind === 'b' ? MAPS[a] : net.members.find(m => m.id === a)?.maps[b];
+}
+function sendLobby() {
+  if (!net.game && !mapFor(net.map)) net.map = 'b:dojo';
+  const custom = net.members.flatMap(m => m.maps.map((map, i) => ({ key: `u:${m.id}:${i}`, name: map.name, by: m.name })));
+  const lobby = { room: net.room, map: net.map, mode: net.mode, target: net.target, playing: !!net.game, custom, mapData: net.game ? net.game.M : mapFor(net.map), members: net.members.map(({ id, name, weapon, color, team, voice, muted }) => ({ id, name, weapon, color, team, voice, muted })) };
+  net.members.forEach(m => m.conn?.open && m.conn.send({ t: 'lobby', you: m.id, lobby }));
+  setLobby(lobby);
+}
+function broadcastGame() {
+  const copy = net.game && structuredClone(net.game);
+  toAll({ t: 'game', game: copy && { ...copy, M: undefined } }); // guests already have the map from the lobby
+  setGame(copy);
+}
+const canStart = (mode, members) => members.length >= 2 && (mode !== 'teams' || new Set(members.map(m => m.team)).size === 2);
+function startMatch() {
+  if (!canStart(net.mode, net.members) || net.game) return;
+  net.game = newMatch(net.members, structuredClone(mapFor(net.map)), net.mode, net.target); sendLobby();
+  let ticks = 0, last = performance.now(), acc = 0;
+  net.loop = setInterval(() => {
+    const now = performance.now(); acc += Math.min(.25, (now - last) / 1000); last = now;
+    while (acc >= DT && net.game) { step(net.game, net.inputs); acc -= DT; ticks++; }
+    if (net.game && ticks >= 2) { ticks = 0; broadcastGame(); }
+  }, 16);
+}
+function endMatch() { clearInterval(net.loop); net.game = null; broadcastGame(); sendLobby(); }
+function send(msg) {
+  if (net.host) hostMessage(net.members[0], msg);
+  else if (net.conn?.open) net.conn.send(msg);
+}
+function setLobby(lobby) {
+  const changed = JSON.stringify(net.lobby) !== JSON.stringify(lobby);
+  net.lobby = lobby; syncVoice();
+  if (changed && !draft) render();
+}
+let shown = {}, lastRound = 0;
+function setGame(game) {
+  const was = !!net.game;
+  if (game) for (const p of game.p) {
+    const old = net.game?.p.find(o => o.id === p.id);
+    if (old && p.hp < old.hp) beep(140, .12);
+    if (old && p.swing && !old.swing) beep(520, .05);
+  }
+  net.game = game;
+  if (!game || was && game.round !== lastRound) bodies = {};
+  lastRound = game?.round;
+  if (was !== !!game) { shown = {}; bodies = {}; release(); if (game) draft = null; render(); }
+}
+
+/* ---------- voice chat ---------- */
+async function joinVoice() {
+  const n = net;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    if (net !== n || n.voice) return stream.getTracks().forEach(t => t.stop());
+    n.voice = stream; n.muted = false; n.joining = true; tellVoice(); render();
+  } catch { error = 'Microphone unavailable. Allow it in your browser settings.'; render(); }
+}
+const tellVoice = () => send({ t: 'voice', peer: net.voice ? net.peer.id : null, muted: net.muted });
+function syncVoice() {
+  if (!net.voice || !net.lobby) return;
+  const others = new Set(net.lobby.members.filter(m => m.voice && m.id !== net.myId).map(m => m.voice));
+  Object.keys(net.calls).forEach(id => others.has(id) || endCall(id));
+  if (net.joining && net.lobby.members.find(m => m.id === net.myId)?.voice) { net.joining = false; others.forEach(id => net.calls[id] || wire(net.peer.call(id, net.voice))); }
+}
+function wire(call) {
+  if (!call) return;
+  net.calls[call.peer] = call;
+  call.on('stream', s => {
+    let a = $('a-' + call.peer);
+    if (!a) { a = document.createElement('audio'); a.id = 'a-' + call.peer; a.autoplay = true; a.playsInline = true; $('audios').append(a); }
+    a.srcObject = s; a.play().catch(() => {});
+  });
+}
+function endCall(id) { net.calls[id]?.close(); delete net.calls[id]; $('a-' + id)?.remove(); }
+function leaveVoice(quiet) {
+  if (!net.voice) return;
+  net.voice.getTracks().forEach(t => t.stop()); net.voice = null; net.muted = false;
+  Object.keys(net.calls).forEach(endCall);
+  if (!quiet) { tellVoice(); render(); }
+}
+
+/* ---------- menu ---------- */
+const btn = (act, label, cls = '', arg = '', off = false) => `<button class="${cls}" data-act="${act}" data-arg="${arg}" ${off ? 'disabled' : ''}>${label}</button>`;
+function render() {
+  const L = net.lobby, playing = !!net.game;
+  $('menu').hidden = playing; $('game').hidden = !playing;
+  const bar = $('bar'); bar.hidden = !playing; // the lobby has its own voice panel
+  const voice = net.voice ? btn('mute', net.muted ? '🔇 Unmute' : '🎙 Mute') + btn('leaveVoice', 'Leave voice') : btn('joinVoice', '🎙 Join voice chat', 'primary');
+  bar.innerHTML = playing ? voice + btn('quit', net.host ? 'End match' : 'Leave') : '';
+  if (playing) return;
+  const err = error ? `<p class="err" role="alert">${esc(error)}</p>` : '';
+  if (draft) return editorView(err);
+  const mapList = `<div class="card"><h2>My maps</h2><div class="grid">${myMaps.map((m, i) => btn('edit', esc(m.name) + '<small>Edit</small>', '', i)).join('')}</div>${btn('edit', 'Create a new map', '', -1, myMaps.length >= 5)}</div>`;
+  if (!L) {
+    const f = net.form, field = (k, label, type = 'text') => `<input data-form="${k}" type="${type}" value="${esc(f[k])}" maxlength="${k === 'name' ? 12 : 30}" placeholder="${label}" aria-label="${label}" autocomplete="off">`;
+    $('menu').innerHTML = `<h1>STICK DUEL</h1>${err}<div class="card">${field('name', 'Your name')}${field('room', 'Room name')}${field('pass', 'Room password', 'password')}
+      ${btn('join', net.busy ? 'Connecting…' : 'Join room', 'primary', '', net.busy)}${btn('create', 'Create room', '', '', net.busy)}</div>
+      ${mapList}<div class="card dim"><b>${TOUCH ? 'Touch and drag anywhere to use the joystick.' : 'Use the left stick of your controller.'}</b><br>Left and right: run. Circle the stick: swing or aim. Fast swings and headshots hurt more.<br>Hold up: jump, also off walls. Hold down: shield.<br>Aim sideways, up or down and let go: the weapon's three abilities. The glow shows which one is ready.</div>`;
+    return;
+  }
+  const me = L.members.find(m => m.id === net.myId), n = L.members.length;
+  $('menu').innerHTML = `<h1>STICK DUEL</h1>${err}<div class="card"><b>Room: ${esc(L.room)}</b> · ${n}/4
+    ${L.members.map(m => `<div style="color:${L.mode === 'teams' ? TEAMS[m.team].colors[0] : m.color}">● ${esc(m.name)} <span class="dim">${L.mode === 'teams' ? TEAMS[m.team].name + ' · ' : ''}${WEAPONS[m.weapon].name}${m.voice ? (m.muted ? ' 🔇' : ' 🎙️') : ''}</span></div>`).join('')}</div>
+    <div class="card"><h2>Voice chat</h2>${voice}<p class="dim">${net.voice ? (net.muted ? 'You are muted.' : 'Your mic is on.') : 'Allow the microphone when your browser asks.'}</p></div>
+    <div class="card"><h2>Mode</h2><div class="grid">${btn('mode', 'Free-for-all<small>Everyone for themselves</small>', L.mode === 'ffa' ? 'sel' : '', 'ffa', !net.host)}${btn('mode', 'Team duel<small>Red against Blue</small>', L.mode === 'teams' ? 'sel' : '', 'teams', !net.host)}</div>
+    ${L.mode === 'teams' ? `<h2>Your team</h2><div class="grid">${TEAMS.map((t, i) => btn('team', t.name, me?.team === i ? 'sel' : '', i)).join('')}</div>` : ''}
+    <h2>First to ${L.target} wins</h2>${net.host ? `<div class="grid">${btn('target', '− 1', '', -1, L.target <= MIN_TARGET)}${btn('target', '+ 1', '', 1)}</div>` : ''}</div>
+    <div class="card"><h2>Your weapon</h2><div class="grid">${Object.entries(WEAPONS).map(([k, w]) => btn('weapon', `${w.name}<small>${['side', 'up', 'down'].map((z, i) => `<span style="color:${ABILITIES[w[z]].color}">${'↔↑↓'[i]} ${ABILITIES[w[z]].name}</span>`).join('<br>')}</small>`, me?.weapon === k ? 'sel' : '', k)).join('')}</div>
+    <h2>Map</h2><div class="grid">${Object.entries(MAPS).map(([k, m]) => btn('map', m.name, L.map === 'b:' + k ? 'sel' : '', 'b:' + k, !net.host)).join('')}${L.custom.map(m => btn('map', `${esc(m.name)}<small>by ${esc(m.by)}</small>`, L.map === m.key ? 'sel' : '', m.key, !net.host)).join('')}</div></div>
+    ${mapList}
+    ${net.host ? btn('start', n < 2 ? 'Waiting for 1 more player' : canStart(L.mode, L.members) ? 'Start match' : 'Both teams need a player', 'primary', '', !canStart(L.mode, L.members)) : '<p class="dim">The room creator picks the mode, wins and map.</p>'}${btn('leave', net.host ? 'Close room' : 'Leave room')}`;
+}
+const actions = {
+  create: () => connect(true), join: () => connect(false), leave: () => leave(),
+  weapon: k => { net.weapon = k; send({ t: 'weapon', weapon: k }); },
+  map: k => { net.map = k; sendLobby(); },
+  mode: m => { net.mode = m; sendLobby(); },
+  target: d => { net.target = Math.max(MIN_TARGET, net.target + +d); sendLobby(); },
+  team: t => send({ t: 'team', team: +t }),
+  start: startMatch,
+  edit: i => openEditor(+i), tool: t => { draft.tool = t; render(); }, closeEditor: () => { draft = null; render(); },
+  undo: () => { draft.map.plats.pop(); render(); }, wipe: () => { draft.map.plats = []; render(); },
+  saveMap: () => {
+    const map = cleanMap(draft.map);
+    if (!map) { error = 'Add a platform with room above it for players to stand on.'; return render(); }
+    if (draft.index < 0) myMaps.push(map); else myMaps[draft.index] = map;
+    draft = null; storeMaps(); render();
+  },
+  deleteMap: () => { myMaps.splice(draft.index, 1); draft = null; storeMaps(); render(); }, quit: () => net.host ? endMatch() : leave(),
+  joinVoice, leaveVoice: () => leaveVoice(),
+  mute: () => { net.muted = !net.muted; net.voice.getAudioTracks().forEach(t => t.enabled = !net.muted); tellVoice(); render(); },
+};
+let audio = null;
+function beep(f, len) {
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+  o.type = 'square'; o.frequency.value = f; g.gain.setValueAtTime(.08, t); g.gain.exponentialRampToValueAtTime(.001, t + len);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + len);
+}
+document.addEventListener('click', e => {
+  try { audio ||= new AudioContext(); audio.resume(); } catch {}
+  document.querySelectorAll('#audios audio').forEach(a => a.paused && a.play().catch(() => {}));
+  const b = e.target.closest('button[data-act]');
+  if (b && !b.disabled) { error = ''; b.blur(); actions[b.dataset.act](b.dataset.arg); if (['edit', 'tool'].includes(b.dataset.act)) render(); }
+});
+document.addEventListener('input', e => {
+  const d = e.target.dataset;
+  if (d.form) net.form[d.form] = e.target.value;
+  if (d.map && draft) { draft.map[d.map] = e.target.value; if (d.map !== 'name') render(); }
+});
+
+/* ---------- controls: one stick, on screen or on a controller ---------- */
+const gamepad = () => [...(navigator.getGamepads?.() || [])].find(Boolean);
+let finger = null, sent = '', sentAt = 0;
+const base = $('base'), knob = $('knob');
+function placeStick(x, y, kx = 0, ky = 0) { base.style.left = x + 'px'; base.style.top = y + 'px'; knob.style.transform = `translate(${kx}px,${ky}px)`; }
+function release() { finger = null; stick.x = stick.y = 0; }
+function drag(e) {
+  let dx = e.clientX - finger.x, dy = e.clientY - finger.y;
+  const d = Math.hypot(dx, dy), R = 60;
+  if (d > R) { dx *= R / d; dy *= R / d; }
+  stick.x = dx / R; stick.y = -dy / R;
+  placeStick(finger.x, finger.y, dx, dy);
+}
+$('game').addEventListener('pointerdown', e => {
+  if (!TOUCH || finger) return;
+  e.preventDefault(); $('game').setPointerCapture(e.pointerId);
+  finger = { id: e.pointerId, x: e.clientX, y: e.clientY }; drag(e);
+});
+$('game').addEventListener('pointermove', e => finger?.id === e.pointerId && drag(e));
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) $('game').addEventListener(t, e => finger?.id === e.pointerId && release());
+function controls() {
+  const pad = gamepad();
+  $('need').hidden = TOUCH || !!pad;
+  base.hidden = !TOUCH || !net.game;
+  if (TOUCH) { if (!finger) placeStick(110, innerHeight - 100); }
+  else {
+    // Left stick. Controller "up" is negative, so it is flipped. Small drift is ignored.
+    const x = pad?.axes[0] || 0, y = -(pad?.axes[1] || 0), m = Math.hypot(x, y), k = m < .2 ? 0 : Math.min(1, (m - .2) / .75) / m;
+    stick.x = x * k; stick.y = y * k;
+  }
+  if (!net.game) return;
+  const v = { x: Math.round(stick.x * 100) / 100, y: Math.round(stick.y * 100) / 100 }, text = v.x + ',' + v.y, now = performance.now();
+  if (text !== sent && (now - sentAt > 30 || (!v.x && !v.y))) { sent = text; sentAt = now; send({ t: 'in', k: v }); }
+}
+addEventListener('blur', release);
+// No pinch or double-tap zoom (iPhones ignore the viewport setting).
+for (const t of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(t, e => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', e => e.touches.length > 1 && e.preventDefault(), { passive: false });
+$('game').addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---------- drawing ---------- */
+const cv = $('cv'); let c = cv.getContext('2d');
+function line(...pts) { c.beginPath(); c.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]); c.stroke(); }
+const dot = (x, y, r, color) => { c.fillStyle = color; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); };
+function weaponShape(type, len) {
+  c.lineWidth = 6;
+  if (type === 'spear') { c.strokeStyle = '#a5743f'; line(-30, 0, len - 20, 0); c.fillStyle = '#e8edf5'; c.beginPath(); c.moveTo(len - 20, -9); c.lineTo(len + 8, 0); c.lineTo(len - 20, 9); c.fill(); }
+  else if (type === 'axe' || type === 'hammer') {
+    c.strokeStyle = '#a5743f'; line(-8, 0, len, 0); c.fillStyle = '#cfd6e2';
+    if (type === 'hammer') c.fillRect(len - 16, -24, 30, 48);
+    else { c.beginPath(); c.moveTo(len - 18, 0); c.quadraticCurveTo(len - 30, -40, len + 14, -30); c.quadraticCurveTo(len + 4, -10, len + 2, 0); c.fill(); }
+  } else if (type === 'bow') { c.strokeStyle = '#c28a4a'; c.beginPath(); c.arc(-6, 0, len, -1.1, 1.1); c.stroke(); c.strokeStyle = '#fff'; c.lineWidth = 2; line(9, -30, -4, 0, 9, 30); }
+  else if (type === 'blaster') { c.fillStyle = '#9aa6bd'; c.fillRect(-4, -9, len, 18); c.fillRect(0, 0, 10, 18); c.fillStyle = '#4de3ff'; c.fillRect(len - 4, -5, 10, 10); }
+  else {
+    c.strokeStyle = '#5a3d25'; line(-10, 0, 8, 0); c.strokeStyle = '#d9a441'; line(8, -10, 8, 10);
+    c.strokeStyle = '#eef3fb'; c.lineWidth = type === 'great' ? 11 : 5;
+    c.beginPath(); c.moveTo(10, 0); c.quadraticCurveTo(len * .6, type === 'katana' ? -6 : 0, len, type === 'katana' ? -12 : 0); c.stroke();
+  }
+}
+/* A light ragdoll: each joint is pulled toward its standing pose and wobbles when the body is jolted.
+   It is visual only; hits are worked out from the fighter's position. */
+let bodies = {};
+function pose(p, t) {
+  const run = p.ground && Math.abs(p.vx) > 40 ? Math.sin(t * 16) : 0, air = p.ground ? 0 : 1, lean = p.vx / 400 * 9, f = p.face;
+  return { head: [lean * 1.4, -98], neck: [lean, -82], hip: [0, -42], k1: [-8 - run * 9 + f * 6 * air, -21 - air * 8], f1: [-13 - run * 17, -air * 12],
+    k2: [8 + run * 9 + f * 6 * air, -21 - air * 8], f2: [13 + run * 17, -air * 4], elbow: [-f * 16, -62], hand: [-f * 9, -46] };
+}
+function ragdoll(p, dt, t) {
+  const goal = pose(p, t);
+  const b = bodies[p.id] ||= { j: Object.fromEntries(Object.entries(goal).map(([k, [x, y]]) => [k, { x, y, vx: 0, vy: 0 }])), vx: p.vx, vy: p.vy, hp: p.hp };
+  const jx = p.vx - b.vx, jy = p.vy - b.vy, hurt = b.hp - p.hp;
+  for (const [k, j] of Object.entries(b.j)) {
+    const loose = k === 'hip' ? .25 : k === 'neck' ? .5 : 1;
+    j.vx -= jx * .3 * loose; j.vy -= jy * .15 * loose;
+    if (hurt > 1) { j.vx += (Math.random() - .5) * 500 * loose; j.vy -= Math.random() * 300 * loose; }
+    if (p.hp > 0) {
+      j.vx += (goal[k][0] - j.x) * 420 * dt; j.vy += (goal[k][1] - j.y) * 420 * dt;
+      const keep = Math.exp(-13 * dt); j.vx *= keep; j.vy *= keep;
+    } else { j.vy += 1500 * dt; j.vx *= .985; }
+    j.x = Math.max(-90, Math.min(90, j.x + j.vx * dt)); j.y += j.vy * dt;
+    if (p.hp <= 0 && j.y > -4) { j.y = -4; j.vy *= -.25; j.vx *= .8; }
+  }
+  Object.assign(b, { vx: p.vx, vy: p.vy, hp: p.hp });
+  return b.j;
+}
+function fighter(p, x, y, dt, t, mine) {
+  const w = WEAPONS[p.weapon], j = ragdoll(p, dt, t);
+  c.save(); c.translate(x, y); c.lineCap = c.lineJoin = 'round';
+  c.strokeStyle = p.color; c.lineWidth = 9; c.globalAlpha = p.hp > 0 ? 1 : .7;
+  const limb = (...names) => line(...names.flatMap(n => [j[n].x, j[n].y]));
+  limb('hip', 'k1', 'f1'); limb('hip', 'k2', 'f2'); limb('hip', 'neck'); limb('neck', 'elbow', 'hand');
+  c.beginPath(); c.arc(j.head.x, j.head.y, 15, 0, 7); c.stroke();
+  if (p.hp <= 0) { c.restore(); return; }
+  dot(j.head.x + p.face * 7, j.head.y - 2, 3, '#fff');
+  const dx = Math.cos(p.a), dy = -Math.sin(p.a), hx = dx * 24, hy = -76 + dy * 24;
+  c.strokeStyle = p.color; c.lineWidth = 8; line(j.neck.x, j.neck.y + 4, hx, hy);
+  // The glow previews which ability a release would use; it goes dark while cooling down.
+  const zone = p.held?.zone || zoneOf(dx, -dy), ability = ABILITIES[w[zone]];
+  c.save(); c.translate(hx, hy); c.rotate(-p.a); c.scale(1, dx < 0 ? -1 : 1);
+  if (!p.cd[zone]) { c.shadowColor = ability.color; c.shadowBlur = p.held ? 34 : 16; c.globalAlpha = p.held ? .8 : .45; c.strokeStyle = ability.color; c.lineWidth = 14; line(6, 0, w.len, 0); c.globalAlpha = 1; }
+  weaponShape(p.weapon, w.len); c.restore();
+  if (p.block) { c.fillStyle = '#7fd0ff33'; c.strokeStyle = '#9fd8ff'; c.lineWidth = 4; c.beginPath(); c.arc(0, -60, 45 + 25 * p.energy, 0, 7); c.fill(); c.stroke(); }
+  if (p.parry) { c.strokeStyle = '#60a5fa'; c.lineWidth = 7; c.beginPath(); c.arc(0, -60, 62, 0, 7); c.stroke(); }
+  c.textAlign = 'center'; c.font = 'bold 22px system-ui'; c.fillStyle = '#fff'; c.strokeStyle = '#000a'; c.lineWidth = 4;
+  const label = (mine ? '▼ ' : '') + p.name; c.strokeText(label, 0, -150); c.fillText(label, 0, -150);
+  c.fillStyle = '#0009'; c.fillRect(-35, -142, 70, 9); c.fillStyle = p.color; c.fillRect(-35, -142, .7 * p.hp, 9);
+  if (mine) {
+    ['side', 'up', 'down'].forEach((z, i) => { dot(-22 + i * 22, 18, 8, p.cd[z] ? '#555' : ABILITIES[w[z]].color); });
+    if (p.held) { c.font = 'bold 18px system-ui'; c.fillStyle = p.cd[zone] ? '#999' : ability.color; const s = ability.name + (p.cd[zone] ? ' (cooling)' : ''); c.strokeText(s, 0, 46); c.fillText(s, 0, 46); }
+  }
+  c.restore();
+}
+function ground(map) {
+  const T = THEMES[map.theme];
+  for (const [x, y, w, h] of map.plats) { c.fillStyle = T.ground; c.fillRect(x, y, w, h); c.fillStyle = map.theme === 'sky' ? '#8fd16f' : '#ffffff33'; c.fillRect(x, y, w, 7); }
+}
+function backdrop(map, ms) {
+  const T = THEMES[map.theme], sky = c.createLinearGradient(0, 0, 0, 900); sky.addColorStop(0, T.sky[0]); sky.addColorStop(1, T.sky[1]); c.fillStyle = sky; c.fillRect(0, 0, 1600, 900);
+  scenery(map.theme, ms / 1000);
+}
+function hazard(map, ms) {
+  if (!HAZARDS[map.hazard]) return;
+  c.fillStyle = HAZARDS[map.hazard]; c.beginPath(); c.moveTo(0, 900); for (let x = 0; x <= 1600; x += 40) c.lineTo(x, 855 + Math.sin(x / 90 + ms / 300) * 9); c.lineTo(1600, 900); c.fill();
+}
+let lastFrame = 0;
+function draw(ms) {
+  requestAnimationFrame(draw);
+  controls();
+  const g = net.game, map = net.lobby?.mapData, dt = Math.min(.033, (ms - lastFrame) / 1000); lastFrame = ms;
+  if (!g || !map) return;
+  const dpr = Math.min(2, devicePixelRatio || 1), W = cv.clientWidth * dpr, H = cv.clientHeight * dpr;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const s = Math.min(W / 1600, H / 900);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
+  c.setTransform(s, 0, 0, s, (W - 1600 * s) / 2, (H - 900 * s) / 2);
+  c.save(); c.beginPath(); c.rect(0, 0, 1600, 900); c.clip();
+  backdrop(map, ms); ground(map);
+  for (const o of g.things) {
+    c.fillStyle = o.color; c.strokeStyle = o.color; c.lineWidth = 6;
+    if (o.type === 'block') { c.fillStyle = '#8b8f9c'; c.fillRect(o.x - 60, o.y, 120, 60); c.strokeRect(o.x - 60, o.y, 120, 60); }
+    else if (o.type === 'barrier') { c.globalAlpha = .6; c.fillRect(o.x - 10, o.y - 150, 20, 150); c.globalAlpha = 1; }
+    else if (o.type === 'spring') { line(o.x - 30, o.y, o.x + 20, o.y - 7, o.x - 20, o.y - 13, o.x + 30, o.y - 18); c.fillRect(o.x - 36, o.y - 24, 72, 7); }
+    else { c.fillRect(o.x - 22, o.y - 26, 44, 26); dot(o.x, o.y - 36, 16, '#cfd6e2'); }
+  }
+  for (const p of g.p) {
+    const v = shown[p.id] ||= { x: p.x, y: p.y };
+    const a = Math.abs(p.x - v.x) + Math.abs(p.y - v.y) > 200 ? 1 : Math.min(1, dt * 28);
+    v.x += (p.x - v.x) * a; v.y += (p.y - v.y) * a;
+    fighter(p, v.x, v.y, dt, ms / 1000, p.id === net.myId);
+  }
+  hazard(map, ms);
+  for (const b of g.shots) {
+    if (b.type === 'bomb') { dot(b.x, b.y, 15, '#111'); dot(b.x + 6, b.y - 10, 5, '#ffb020'); }
+    else { dot(b.x, b.y, b.type === 'homing' ? 13 : 10, b.type === 'homing' ? '#f472b6' : b.color); dot(b.x, b.y, 4, '#fff'); }
+  }
+  for (const f of g.fx) {
+    c.globalAlpha = Math.max(0, 1 - f.t / .6); c.strokeStyle = f.color; c.lineWidth = 8;
+    if (f.type === 'ring') { c.beginPath(); c.ellipse(f.x, f.y - 40, 40 + f.t * 320, 25 + f.t * 150, 0, 0, 7); c.stroke(); }
+    else if (f.type === 'boom') dot(f.x, f.y, 40 + f.t * 220, '#ff9a2e');
+    else if (f.type === 'spark') { for (let i = 0; i < 8; i++) { const a = i * .785, r = 10 + f.t * 140; line(f.x + Math.cos(a) * r, f.y + Math.sin(a) * r, f.x + Math.cos(a) * (r + 16), f.y + Math.sin(a) * (r + 16)); } }
+    else if (f.type === 'rope') { c.lineWidth = 4; line(f.x, f.y, f.x2, f.y2); }
+    else { c.textAlign = 'center'; c.font = 'bold 34px system-ui'; c.fillStyle = f.color; c.fillText(f.text, f.x, f.y - f.t * 70); }
+    c.globalAlpha = 1;
+  }
+  c.textAlign = 'left'; c.font = 'bold 30px system-ui';
+  const rows = g.mode === 'teams'
+    ? TEAMS.map((t, side) => ({ label: `${t.name} ★ ${g.p.find(p => p.side === side)?.score || 0}`, color: t.colors[0] }))
+    : g.p.map(p => ({ label: `${p.name}  ★ ${p.score}`, color: p.color }));
+  rows.forEach((r, i) => { c.fillStyle = '#0008'; c.fillRect(16, 16 + i * 44, 270, 36); c.fillStyle = r.color; c.fillText(r.label, 26, 44 + i * 44); });
+  c.textAlign = 'center'; c.fillStyle = '#fff'; c.fillText(`First to ${g.target}`, 800, 44);
+  if (g.msg) { c.font = 'italic bold 80px system-ui'; c.lineWidth = 10; c.strokeStyle = '#000b'; c.strokeText(g.msg, 800, 250); c.fillStyle = '#fff'; c.fillText(g.msg, 800, 250); }
+  if (g.over) { c.font = '34px system-ui'; c.fillStyle = '#fff'; c.fillText(net.host ? 'Tap "End match" for the lobby' : 'Waiting for the room creator', 800, 310); }
+  c.restore();
+}
+function scenery(map, t) {
+  if (map === 'dojo') { c.fillStyle = '#ffd29a'; c.beginPath(); c.arc(800, 260, 130, 0, 7); c.fill(); c.fillStyle = '#2a141c88'; for (let x = 80; x < 1600; x += 360) c.fillRect(x, 300, 30, 480); c.fillRect(0, 290, 1600, 26); }
+  else if (map === 'roofs') { c.fillStyle = '#e8ecff'; c.beginPath(); c.arc(1300, 160, 70, 0, 7); c.fill(); for (let i = 0; i < 14; i++) { c.fillStyle = '#10142a'; c.fillRect(i * 120, 420 + (i * 97) % 240, 90, 600); c.fillStyle = '#ffd56b66'; c.fillRect(i * 120 + 20, 470 + (i * 97) % 240, 14, 20); } }
+  else if (map === 'lava') { c.fillStyle = '#120808'; for (let x = 0; x < 1600; x += 110) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x + 55, 90 + (x * 7) % 130); c.lineTo(x + 110, 0); c.fill(); } }
+  else { c.fillStyle = '#ffffffbb'; for (let i = 0; i < 6; i++) { const x = (i * 310 + t * 18) % 1900 - 150, y = 90 + (i * 131) % 400; for (const [dx, r] of [[0, 40], [45, 55], [95, 36]]) { c.beginPath(); c.arc(x + dx, y, r, 0, 7); c.fill(); } } }
+}
+// Lets the editor reuse the game's painters on its own canvas.
+function drawOn(target, paint) { const game = c; c = target; paint(); c = game; }
+/* ---------- map editor: maps are saved in this browser ---------- */
+const loadMaps = () => { try { return JSON.parse(localStorage.getItem('stickduel-maps')).map(cleanMap).filter(Boolean).slice(0, 5); } catch { return []; } };
+let myMaps = loadMaps(), draft = null;
+function storeMaps() {
+  try { localStorage.setItem('stickduel-maps', JSON.stringify(myMaps)); }
+  catch { error = 'This browser would not save the map. It lasts until you close the page.'; }
+  if (net.lobby) send({ t: 'maps', maps: myMaps });
+}
+function openEditor(i) {
+  const found = myMaps[i];
+  draft = { index: found ? +i : -1, tool: 'draw', drag: null, map: found ? structuredClone(found) : { name: 'My map ' + (myMaps.length + 1), theme: 'dojo', hazard: 'none', plats: [[300, 740, 1000, 40]] } };
+}
+function editorView(err) {
+  const m = draft.map, options = (list, chosen) => Object.entries(list).map(([k, label]) => `<option value="${k}" ${k === chosen ? 'selected' : ''}>${label}</option>`).join('');
+  $('menu').innerHTML = `${err}<div class="card"><input data-map="name" value="${esc(m.name)}" maxlength="20" aria-label="Map name">
+    <div class="grid"><select data-map="theme" aria-label="Background">${options(Object.fromEntries(Object.entries(THEMES).map(([k, t]) => [k, t.name])), m.theme)}</select>
+    <select data-map="hazard" aria-label="Hazard at the bottom">${options({ none: 'Empty drop', water: 'Water', lava: 'Lava', acid: 'Acid' }, m.hazard)}</select></div>
+    <canvas id="ed" width="1600" height="900" style="height:auto;touch-action:none;border-radius:8px;margin:8px 0"></canvas>
+    <p class="dim">Drag to draw a platform. Make it tall to create a wall you can jump off. Tap to place a small one.</p>
+    <div class="grid">${btn('tool', 'Draw', draft.tool === 'draw' ? 'sel' : '', 'draw')}${btn('tool', 'Erase', draft.tool === 'erase' ? 'sel' : '', 'erase')}${btn('undo', 'Remove last')}${btn('wipe', 'Clear all')}</div>
+    ${btn('saveMap', 'Save map', 'primary')}${draft.index >= 0 ? btn('deleteMap', 'Delete this map') : ''}${btn('closeEditor', 'Back without saving')}</div>`;
+  const ed = $('ed');
+  const at = e => { const r = ed.getBoundingClientRect(), snap = v => Math.round(v / 20) * 20; return [snap((e.clientX - r.left) * 1600 / r.width), snap((e.clientY - r.top) * 900 / r.height)]; };
+  const rect = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])];
+  ed.onpointerdown = e => {
+    const [x, y] = at(e);
+    if (draft.tool === 'erase') {
+      for (let i = m.plats.length - 1; i >= 0; i--) { const [px, py, pw, ph] = m.plats[i]; if (x >= px - 20 && x <= px + pw + 20 && y >= py - 20 && y <= py + ph + 20) { m.plats.splice(i, 1); break; } }
+    } else { ed.setPointerCapture(e.pointerId); draft.drag = { from: [x, y], to: [x, y] }; }
+    paint();
+  };
+  ed.onpointermove = e => { if (draft?.drag) { draft.drag.to = at(e); paint(); } };
+  ed.onpointerup = () => {
+    if (!draft?.drag) return;
+    let [x, y, w, h] = rect(draft.drag.from, draft.drag.to);
+    if (w < 40 && h < 40) { x -= 100; w = 200; h = 20; }
+    y = Math.max(100, Math.min(880, y));
+    if (m.plats.length < 40) m.plats.push([Math.max(0, x), y, Math.max(40, w), Math.max(20, h)]);
+    draft.drag = null; paint();
+  };
+  ed.onpointercancel = () => { draft.drag = null; paint(); };
+  paint();
+  function paint() {
+    const main = c, x = ed.getContext('2d');
+    drawOn(x, () => {
+      backdrop(m, 0); ground(m); hazard(m, 0);
+      if (draft.drag) { c.fillStyle = '#ffffff55'; c.fillRect(...rect(draft.drag.from, draft.drag.to)); }
+      spawnsFor(m).forEach(([sx, sy], i) => { dot(sx, sy - 30, 20, COLORS[i]); });
+    });
+  }
+}
+addEventListener('beforeunload', e => net.lobby && e.preventDefault());
+addEventListener('pagehide', () => net.host && toAll({ t: 'closed' }));
+render(); requestAnimationFrame(draw);
+</script>
+</body>
+</html>
