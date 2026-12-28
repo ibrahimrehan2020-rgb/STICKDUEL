@@ -67,16 +67,23 @@ const SPAWNS = { dojo: [200,1400,600,1000], roofs: [200,1400,720,880], lava: [18
 
 /* ---------- simulation (runs on the room creator's device) ---------- */
 const DT = 1 / 60;
-function newMatch(members, map) {
-  const g = { map, round: 0, p: members.map(m => ({ id: m.id, name: m.name, color: m.color, weapon: m.weapon, score: 0 })), over: false };
+const TEAMS = [{ name: 'Red', colors: ['#ff4438', '#ff9d8f'] }, { name: 'Blue', colors: ['#3b97ff', '#a5d4ff'] }];
+const MIN_TARGET = 5; // wins needed to take the match; no upper limit
+function newMatch(members, map, mode, target) {
+  const count = [0, 0];
+  const g = { map, mode, target, round: 0, over: false, p: members.map((m, i) => {
+    const teams = mode === 'teams', nth = teams ? count[m.team]++ : 0;
+    // "side" is who you fight for; "seat" is where you start.
+    return { id: m.id, name: m.name, weapon: m.weapon, score: 0, side: teams ? m.team : m.id,
+      color: teams ? TEAMS[m.team].colors[nth % 2] : m.color, seat: teams ? (m.team + nth * 2) % 4 : i };
+  }) };
   newRound(g); return g;
 }
 function newRound(g) {
   g.round++; g.wait = 1.5; g.end = 0; g.msg = 'Round ' + g.round;
-  g.p.forEach((p, i) => Object.assign(p, { x: SPAWNS[g.map][i], y: 150, vx: 0, vy: 0, hp: 100, face: i % 2 ? -1 : 1, atk: 0, cd: 0, block: false, jumps: 0, ground: false, hit: [], stun: 0, seenJ: null, seenA: null }));
+  g.p.forEach(p => Object.assign(p, { x: SPAWNS[g.map][p.seat], y: 150, vx: 0, vy: 0, hp: 100, face: SPAWNS[g.map][p.seat] > 800 ? -1 : 1, atk: 0, cd: 0, block: false, jumps: 0, ground: false, hit: [], stun: 0, seenJ: null, seenA: null }));
 }
 function step(g, inputs) {
-  if (g.over) return;
   if (g.wait > 0) { g.wait -= DT; if (g.wait <= 0) g.msg = ''; }
   const live = g.wait <= 0 && !g.end;
   for (const p of g.p) {
@@ -100,12 +107,16 @@ function step(g, inputs) {
     if (p.y > 960 || (MAPS[g.map].lava && p.y > 860)) p.hp = 0;
   }
   const alive = g.p.filter(p => p.hp > 0);
-  if (!g.end && alive.length <= 1) {
+  if (!g.end && new Set(alive.map(p => p.side)).size <= 1) {
     const win = alive[0];
-    if (win) win.score++;
-    g.msg = win ? `${win.name} wins the round!` : 'Draw!';
     g.end = 3;
-    if (win && win.score >= 3) { g.over = true; g.msg = `${win.name} wins the match!`; }
+    if (!win) g.msg = 'Draw!';
+    else {
+      g.p.filter(p => p.side === win.side).forEach(p => p.score++);
+      const who = g.mode === 'teams' ? `${TEAMS[win.side].name} team` : win.name;
+      g.over = win.score >= g.target;
+      g.msg = `${who} wins the ${g.over ? 'match' : 'round'}!`;
+    }
   }
   if (g.end && !g.over) { g.end -= DT; if (g.end <= 0) newRound(g); }
 }
@@ -121,7 +132,7 @@ function move(g, p) {
 }
 function strike(g, p, w) {
   for (const t of g.p) {
-    if (t === p || t.hp <= 0 || p.hit.includes(t.id)) continue;
+    if (t.side === p.side || t.hp <= 0 || p.hit.includes(t.id)) continue;
     const ahead = (t.x - p.x) * p.face;
     if (ahead < -15 || ahead > w.reach + 16 || Math.abs(t.y - p.y) > 80) continue;
     p.hit.push(t.id);
@@ -137,7 +148,7 @@ function strike(g, p, w) {
 /* ---------- networking ---------- */
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fresh = () => ({ form: { name: '', room: '', pass: '' }, lobby: null, game: null, calls: {}, voice: null, muted: false, inputs: {}, busy: false, map: 'dojo', weapon: 'katana' });
+const fresh = () => ({ form: { name: '', room: '', pass: '' }, lobby: null, game: null, calls: {}, voice: null, muted: false, inputs: {}, busy: false, map: 'dojo', mode: 'ffa', target: MIN_TARGET, weapon: 'katana' });
 let net = fresh(), error = '';
 const keys = { l: 0, r: 0, b: 0, j: 0, a: 0 };
 
@@ -176,7 +187,7 @@ async function connect(create) {
     if (create) {
       if (n.host) return;
       clearTimeout(timeout);
-      Object.assign(n, { host: true, busy: false, room: room.trim(), pass, nextId: 1, myId: 'p0', members: [{ id: 'p0', name: name.trim().slice(0, 12), weapon: n.weapon, color: COLORS[0], voice: null }] });
+      Object.assign(n, { host: true, busy: false, room: room.trim(), pass, nextId: 1, myId: 'p0', members: [{ id: 'p0', name: name.trim().slice(0, 12), weapon: n.weapon, color: COLORS[0], team: 0, voice: null }] });
       peer.on('connection', accept);
       n.beat = setInterval(() => { n.members.slice(1).forEach(m => Date.now() - m.last > 20000 && drop(m)); sendLobby(); }, 4000);
       sendLobby();
@@ -211,7 +222,7 @@ function accept(conn) {
       if (net.game) return deny('A match is running. Try again when it ends.');
       if (net.members.length >= 4) return deny('The room is full (4 players).');
       if (!name || net.members.some(m => m.name.toLowerCase() === name.toLowerCase())) return deny('Choose a different name.');
-      me = { id: 'p' + net.nextId++, name, weapon: WEAPONS[msg.weapon] ? msg.weapon : 'katana', color: COLORS.find(c => !net.members.some(m => m.color === c)), voice: null, conn, last: Date.now() };
+      me = { id: 'p' + net.nextId++, name, weapon: WEAPONS[msg.weapon] ? msg.weapon : 'katana', color: COLORS.find(c => !net.members.some(m => m.color === c)), team: net.members.filter(m => m.team === 0).length > net.members.filter(m => m.team === 1).length ? 1 : 0, voice: null, conn, last: Date.now() };
       net.members.push(me);
       return sendLobby();
     }
@@ -224,6 +235,7 @@ function accept(conn) {
 function hostMessage(m, msg) {
   if (msg.t === 'in') net.inputs[m.id] = msg.k;
   else if (msg.t === 'weapon' && !net.game && WEAPONS[msg.weapon]) { m.weapon = msg.weapon; sendLobby(); }
+  else if (msg.t === 'team' && !net.game && (msg.team === 0 || msg.team === 1)) { m.team = msg.team; sendLobby(); }
   else if (msg.t === 'voice') { m.voice = msg.peer; m.muted = msg.muted; sendLobby(); }
 }
 function drop(m) {
@@ -231,20 +243,21 @@ function drop(m) {
   net.members = net.members.filter(x => x !== m); delete net.inputs[m.id];
   if (net.game) {
     net.game.p = net.game.p.filter(p => p.id !== m.id);
-    if (net.game.p.length < 2) endMatch(); else broadcastGame();
+    if (new Set(net.game.p.map(p => p.side)).size < 2) endMatch(); else broadcastGame();
   }
   sendLobby();
 }
 const toAll = msg => net.members.forEach(m => m.conn?.open && m.conn.send(msg));
 function sendLobby() {
-  const lobby = { room: net.room, map: net.map, playing: !!net.game, members: net.members.map(({ id, name, weapon, color, voice, muted }) => ({ id, name, weapon, color, voice, muted })) };
+  const lobby = { room: net.room, map: net.map, mode: net.mode, target: net.target, playing: !!net.game, members: net.members.map(({ id, name, weapon, color, team, voice, muted }) => ({ id, name, weapon, color, team, voice, muted })) };
   net.members.forEach(m => m.conn?.open && m.conn.send({ t: 'lobby', you: m.id, lobby }));
   setLobby(lobby);
 }
 function broadcastGame() { toAll({ t: 'game', game: net.game }); setGame(net.game && structuredClone(net.game)); }
+const canStart = (mode, members) => members.length >= 2 && (mode !== 'teams' || new Set(members.map(m => m.team)).size === 2);
 function startMatch() {
-  if (net.members.length < 2 || net.game) return;
-  net.game = newMatch(net.members, net.map); sendLobby();
+  if (!canStart(net.mode, net.members) || net.game) return;
+  net.game = newMatch(net.members, net.map, net.mode, net.target); sendLobby();
   let ticks = 0, last = performance.now(), acc = 0;
   net.loop = setInterval(() => {
     const now = performance.now(); acc += Math.min(.25, (now - last) / 1000); last = now;
@@ -320,20 +333,26 @@ function render() {
     const f = net.form, field = (k, label, type = 'text') => `<input data-form="${k}" type="${type}" value="${esc(f[k])}" maxlength="${k === 'name' ? 12 : 30}" placeholder="${label}" aria-label="${label}" autocomplete="off">`;
     $('menu').innerHTML = `<h1>STICK DUEL</h1>${err}<div class="card">${field('name', 'Your name')}${field('room', 'Room name')}${field('pass', 'Room password', 'password')}
       ${btn('join', net.busy ? 'Connecting…' : 'Join room', 'primary', '', net.busy)}${btn('create', 'Create room', '', '', net.busy)}</div>
-      <div class="card dim"><b>Keyboard:</b> A/D or arrows move, W or Space jumps (twice), J attacks, K blocks.<br><b>Phone:</b> use the on-screen buttons.<br>First to win 3 rounds takes the match.</div>`;
+      <div class="card dim"><b>Keyboard:</b> A/D or arrows move, W or Space jumps (twice), J attacks, K blocks.<br><b>Phone:</b> use the on-screen buttons.<br>The room creator picks free-for-all or team duel, and how many wins take the match (5 or more).</div>`;
     return;
   }
   const me = L.members.find(m => m.id === net.myId), n = L.members.length;
   $('menu').innerHTML = `<h1>STICK DUEL</h1>${err}<div class="card"><b>Room: ${esc(L.room)}</b> · ${n}/4
-    ${L.members.map(m => `<div style="color:${m.color}">● ${esc(m.name)} <span class="dim">${WEAPONS[m.weapon].name}${m.voice ? (m.muted ? ' 🔇' : ' 🎙️') : ''}</span></div>`).join('')}</div>
+    ${L.members.map(m => `<div style="color:${L.mode === 'teams' ? TEAMS[m.team].colors[0] : m.color}">● ${esc(m.name)} <span class="dim">${L.mode === 'teams' ? TEAMS[m.team].name + ' · ' : ''}${WEAPONS[m.weapon].name}${m.voice ? (m.muted ? ' 🔇' : ' 🎙️') : ''}</span></div>`).join('')}</div>
+    <div class="card"><h2>Mode</h2><div class="grid">${btn('mode', 'Free-for-all<small>Everyone for themselves</small>', L.mode === 'ffa' ? 'sel' : '', 'ffa', !net.host)}${btn('mode', 'Team duel<small>Red against Blue</small>', L.mode === 'teams' ? 'sel' : '', 'teams', !net.host)}</div>
+    ${L.mode === 'teams' ? `<h2>Your team</h2><div class="grid">${TEAMS.map((t, i) => btn('team', t.name, me?.team === i ? 'sel' : '', i)).join('')}</div>` : ''}
+    <h2>First to ${L.target} wins</h2>${net.host ? `<div class="grid">${btn('target', '− 1', '', -1, L.target <= MIN_TARGET)}${btn('target', '+ 1', '', 1)}</div>` : ''}</div>
     <div class="card"><h2>Your weapon</h2><div class="grid">${Object.entries(WEAPONS).map(([k, w]) => btn('weapon', `${w.name}<small>${w.info}</small>`, me?.weapon === k ? 'sel' : '', k)).join('')}</div>
     <h2>Map</h2><div class="grid">${Object.entries(MAPS).map(([k, m]) => btn('map', m.name, L.map === k ? 'sel' : '', k, !net.host)).join('')}</div></div>
-    ${net.host ? btn('start', n < 2 ? 'Waiting for 1 more player' : 'Start match', 'primary', '', n < 2) : '<p class="dim">The room creator picks the map and starts.</p>'}${btn('leave', net.host ? 'Close room' : 'Leave room')}`;
+    ${net.host ? btn('start', n < 2 ? 'Waiting for 1 more player' : canStart(L.mode, L.members) ? 'Start match' : 'Both teams need a player', 'primary', '', !canStart(L.mode, L.members)) : '<p class="dim">The room creator picks the mode, wins and map.</p>'}${btn('leave', net.host ? 'Close room' : 'Leave room')}`;
 }
 const actions = {
   create: () => connect(true), join: () => connect(false), leave: () => leave(),
   weapon: k => { net.weapon = k; send({ t: 'weapon', weapon: k }); },
   map: k => { net.map = k; sendLobby(); },
+  mode: m => { net.mode = m; sendLobby(); },
+  target: d => { net.target = Math.max(MIN_TARGET, net.target + +d); sendLobby(); },
+  team: t => send({ t: 'team', team: +t }),
   start: startMatch, quit: () => net.host ? endMatch() : leave(),
   joinVoice, leaveVoice: () => leaveVoice(),
   mute: () => { net.muted = !net.muted; net.voice.getAudioTracks().forEach(t => t.enabled = !net.muted); tellVoice(); render(); },
@@ -436,9 +455,13 @@ function draw(ms) {
   sparks = sparks.filter(q => (q.life -= dt) > 0);
   for (const q of sparks) { q.vy += 1500 * dt; q.x += q.vx * dt; q.y += q.vy * dt; c.fillStyle = q.c; c.fillRect(q.x, q.y, 7, 7); }
   c.textAlign = 'left'; c.font = 'bold 30px system-ui';
-  g.p.forEach((p, i) => { c.fillStyle = '#0008'; c.fillRect(16, 16 + i * 44, 270, 36); c.fillStyle = p.color; c.fillText(`${p.name}  ${'★'.repeat(p.score)}${'☆'.repeat(3 - p.score)}`, 26, 44 + i * 44); });
+  const rows = g.mode === 'teams'
+    ? TEAMS.map((t, side) => ({ label: `${t.name} ★ ${g.p.find(p => p.side === side)?.score || 0}`, color: t.colors[0] }))
+    : g.p.map(p => ({ label: `${p.name}  ★ ${p.score}`, color: p.color }));
+  rows.forEach((r, i) => { c.fillStyle = '#0008'; c.fillRect(16, 16 + i * 44, 270, 36); c.fillStyle = r.color; c.fillText(r.label, 26, 44 + i * 44); });
+  c.textAlign = 'center'; c.fillStyle = '#fff'; c.fillText(`First to ${g.target}`, 800, 44);
   if (g.msg) { c.textAlign = 'center'; c.font = 'italic bold 80px system-ui'; c.lineWidth = 10; c.strokeStyle = '#000b'; c.strokeText(g.msg, 800, 250); c.fillStyle = '#fff'; c.fillText(g.msg, 800, 250); }
-  if (g.over) { c.font = '34px system-ui'; c.fillText(net.host ? 'Tap "End match" for the lobby' : 'Waiting for the room creator', 800, 310); }
+  if (g.over) { c.textAlign = 'center'; c.font = '34px system-ui'; c.fillStyle = '#fff'; c.fillText(net.host ? 'Tap "End match" for the lobby' : 'Waiting for the room creator', 800, 310); }
   c.restore();
 }
 function scenery(map, t) {
